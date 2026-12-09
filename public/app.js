@@ -1990,9 +1990,11 @@ function tChanges(c) {
             : '<span class="muted">—</span>';
         const cancelBtn = (status === 'pending' || status === 'approved') && !co.paymentReceivedAt
           ? `<button class="btn secondary small" onclick="cancelCO('${c.id}','${co.id}')">Cancel</button> ` : '';
+        // No Delete: a change order stays on the list for the record — Cancel is
+        // how one comes off the job (shown as Cancelled here and on the portal).
         const actionCell = status === 'pending'
-          ? `<button class="btn small green" onclick="approveCO('${c.id}','${co.id}')">Approve on behalf</button> ${cancelBtn}<button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`
-          : `${cancelBtn}<button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`;
+          ? `<button class="btn small green" onclick="approveCO('${c.id}','${co.id}')">Approve on behalf</button> ${cancelBtn}`
+          : cancelBtn;
         return `<tr>
         <td class="muted" style="white-space:nowrap">${fmtDate(co.createdAt)}</td>
         <td>${esc(co.description)}</td>
@@ -2039,7 +2041,7 @@ window.approveCO = async function (clientId, coId) {
 window.cancelCO = async function (clientId, coId) {
   const c = S.clients.find(x => x.id === clientId);
   const co = c && (c.changeOrders || []).find(x => x.id === coId);
-  if (!confirm(`Cancel this change order${co ? ` — "${co.description}"` : ''}?\n\nIt stays on record as Cancelled, comes off the contract total and the client's portal${co && co.qbInvoiceId ? ', and its QuickBooks invoice is VOIDED so the client no longer owes it' : ''}.`)) return;
+  if (!confirm(`Cancel this change order${co ? ` — "${co.description}"` : ''}?\n\nIt stays on the list marked Cancelled (here and on the client's portal) and comes off the contract total${co && co.qbInvoiceId ? '. Its QuickBooks invoice is VOIDED so the client no longer owes it' : ''}.`)) return;
   try {
     const r = await api('POST', `/api/clients/${clientId}/change-orders/${coId}/cancel`);
     await reload(); route();
@@ -2051,10 +2053,6 @@ window.sendCOInvoice = async function (clientId, coId) {
     await api('POST', `/api/clients/${clientId}/change-orders/${coId}/send-invoice`);
     toast('Change order invoice sent to client via QuickBooks');
   } catch (e) { toast(e.message, true); }
-};
-window.delCO = async function (id, coId) {
-  if (!confirm('Delete this change order?\n\nIt can be restored from "Recently deleted". Deleting does NOT void its QuickBooks invoice — use Cancel for that.')) return;
-  await api('DELETE', `/api/clients/${id}/change-orders/${coId}`); await reload(); route();
 };
 window.undeleteCO = async function (id, coId) {
   try { await api('POST', `/api/clients/${id}/change-orders/${coId}/undelete`); await reload(); route(); toast('Change order restored'); }

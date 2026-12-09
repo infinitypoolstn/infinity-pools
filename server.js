@@ -272,9 +272,10 @@ function publicClientView(c, { readOnly = false } = {}) {
     // Change orders the client can act on — pending ones need their approval;
     // approved ones show status (and a pay link if one was created). Declined
     // ones are hidden.
-    changeOrders: (c.changeOrders || []).filter(co => !['declined', 'cancelled'].includes(co.status || 'pending')).map(co => ({
+    changeOrders: (c.changeOrders || []).filter(co => (co.status || 'pending') !== 'declined').map(co => ({
       id: co.id, description: co.description, value: co.value,
       status: co.status || 'pending', createdAt: co.createdAt, approvedAt: co.approvedAt || null,
+      cancelledAt: co.cancelledAt || null,
       paymentLink: co.qbPayLink || null, paymentReceivedAt: co.paymentReceivedAt || null,
     })),
     invoices: portalInvoices(c),
@@ -1194,7 +1195,7 @@ app.post('/api/clients/:id/change-orders/:coId/approve', wrap(async (req, res) =
 }));
 
 // Cancel a change order (pending or approved): it stays on record as cancelled,
-// drops out of the contract total and the client's portal, and its QuickBooks
+// drops out of the contract total (shown as Cancelled on the portal), and its QuickBooks
 // invoice — if one was created — is voided so the client no longer owes it.
 // Refused once anything has been paid on it.
 app.post('/api/clients/:id/change-orders/:coId/cancel', wrap(async (req, res) => {
