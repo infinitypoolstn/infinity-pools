@@ -272,7 +272,7 @@ function publicClientView(c, { readOnly = false } = {}) {
     // Change orders the client can act on — pending ones need their approval;
     // approved ones show status (and a pay link if one was created). Declined
     // ones are hidden.
-    changeOrders: (c.changeOrders || []).filter(co => (co.status || 'pending') !== 'declined').map(co => ({
+    changeOrders: (c.changeOrders || []).filter(co => !['declined', 'cancelled'].includes(co.status || 'pending')).map(co => ({
       id: co.id, description: co.description, value: co.value,
       status: co.status || 'pending', createdAt: co.createdAt, approvedAt: co.approvedAt || null,
       paymentLink: co.qbPayLink || null, paymentReceivedAt: co.paymentReceivedAt || null,
@@ -1160,6 +1160,7 @@ app.post('/api/clients/:id/change-orders', wrap(async (req, res) => {
 // QuickBooks connected — create the invoice and send it (the payment request).
 async function approveChangeOrder(c, co) {
   if (co.status === 'approved') return { qbError: null };
+  if (co.status === 'cancelled') return { qbError: null, cancelled: true }; // e.g. a stale portal page
   co.status = 'approved';
   co.approvedAt = new Date().toISOString();
   co.declinedAt = null;
@@ -1190,6 +1191,29 @@ app.post('/api/clients/:id/change-orders/:coId/approve', wrap(async (req, res) =
   if (!co) return res.status(404).json({ error: 'Change order not found' });
   const { qbError } = await approveChangeOrder(c, co);
   res.json({ client: c, quickbooksError: qbError });
+}));
+
+// Cancel a change order (pending or approved): it stays on record as cancelled,
+// drops out of the contract total and the client's portal, and its QuickBooks
+// invoice — if one was created — is voided so the client no longer owes it.
+// Refused once anything has been paid on it.
+app.post('/api/clients/:id/change-orders/:coId/cancel', wrap(async (req, res) => {
+  const c = getClient(req, res); if (!c) return;
+  const co = c.changeOrders.find(co => co.id === req.params.coId);
+  if (!co) return res.status(404).json({ error: 'Change order not found' });
+  if (co.status === 'cancelled') return res.status(400).json({ error: 'This change order is already cancelled.' });
+  if (co.paymentReceivedAt) return res.status(400).json({ error: 'This change order has been paid — refund it in QuickBooks; it can\'t simply be cancelled.' });
+  let voided = false;
+  if (co.qbInvoiceId) {
+    if (!quickbooks.connected()) return res.status(400).json({ error: 'QuickBooks is not connected, so its invoice can\'t be voided. Reconnect QuickBooks first.' });
+    voided = await quickbooks.voidInvoice(co.qbInvoiceId);
+  }
+  const wasApproved = co.status === 'approved';
+  co.status = 'cancelled';
+  co.cancelledAt = new Date().toISOString();
+  store.addAlert(`${c.address}: change order "${co.description}" (${alerts.fmtMoney(co.value)}) CANCELLED${co.qbInvoiceId ? (voided ? ' — QuickBooks invoice voided' : ' — its QuickBooks invoice no longer exists') : ''}${wasApproved ? '; contract total adjusted' : ''}.`, { clientId: c.id, type: 'change' });
+  store.save();
+  res.json({ client: c, voided });
 }));
 
 app.delete('/api/clients/:id/change-orders/:coId', (req, res) => {
@@ -1673,7 +1697,7 @@ app.post('/api/portal/:token/change-orders/:coId/decline', (req, res) => {
   if (!requirePrimary(req, res)) return;
   const co = (c.changeOrders || []).find(co => co.id === req.params.coId);
   if (!co) return res.status(404).json({ error: 'Change order not found' });
-  if (co.status !== 'approved') {
+  if (co.status !== 'approved' && co.status !== 'cancelled') {
     co.status = 'declined';
     co.declinedAt = new Date().toISOString();
     store.addAlert(`✕ Client DECLINED change order "${co.description}" (${alerts.fmtMoney(co.value)}). Follow up with them.`, { clientId: c.id, type: 'change' });

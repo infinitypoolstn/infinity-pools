@@ -1977,16 +1977,22 @@ function tChanges(c) {
           ? '<span class="chip prospect">🕓 Awaiting client approval</span>'
           : status === 'declined'
             ? `<span class="chip lost">✕ Declined</span><div class="muted">${fmtDate(co.declinedAt)}</div>`
+          : status === 'cancelled'
+            ? `<span class="chip lost">⊘ Cancelled</span><div class="muted">${fmtDate(co.cancelledAt)}</div>`
             : `<span class="chip active">✓ Approved</span>${co.approvedAt ? `<div class="muted">${fmtDate(co.approvedAt)}</div>` : ''}`;
-        const invCell = co.qbInvoiceId
+        const invCell = status === 'cancelled'
+          ? (co.qbInvoiceId ? `<a class="btn small secondary" href="${esc(co.qbInvoiceUrl)}" target="_blank">📄 View</a> <span class="muted" style="font-size:12px">voided</span>` : '<span class="muted">—</span>')
+          : co.qbInvoiceId
           ? `<a class="btn small secondary" href="${esc(co.qbInvoiceUrl)}" target="_blank">📄 View</a>
              ${co.paymentReceivedAt ? `<span style="color:var(--good,#1f8a4c);font-size:12px">✓ paid ${fmtDate(co.paymentReceivedAt)}</span>` : c.email ? `<button class="btn small" onclick="sendCOInvoice('${c.id}','${co.id}')">📧 Resend</button>` : ''}`
           : status === 'approved'
             ? (c.testMode ? '<span class="muted">test job — no invoice</span>' : co.value <= 0 ? '<span class="muted">credit — no invoice</span>' : S.quickbooksConnected ? '<span class="muted">not created — check QB</span>' : '<span class="muted">paste a link per phase</span>')
             : '<span class="muted">—</span>';
+        const cancelBtn = (status === 'pending' || status === 'approved') && !co.paymentReceivedAt
+          ? `<button class="btn secondary small" onclick="cancelCO('${c.id}','${co.id}')">Cancel</button> ` : '';
         const actionCell = status === 'pending'
-          ? `<button class="btn small green" onclick="approveCO('${c.id}','${co.id}')">Approve on behalf</button> <button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`
-          : `<button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`;
+          ? `<button class="btn small green" onclick="approveCO('${c.id}','${co.id}')">Approve on behalf</button> ${cancelBtn}<button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`
+          : `${cancelBtn}<button class="btn danger small" onclick="delCO('${c.id}','${co.id}')">Delete</button>`;
         return `<tr>
         <td class="muted" style="white-space:nowrap">${fmtDate(co.createdAt)}</td>
         <td>${esc(co.description)}</td>
@@ -2019,6 +2025,16 @@ window.approveCO = async function (clientId, coId) {
     const r = await api('POST', `/api/clients/${clientId}/change-orders/${coId}/approve`);
     await reload(); route();
     toast('Change order approved' + (r.quickbooksError ? ' (QB error: ' + r.quickbooksError + ')' : ''));
+  } catch (e) { toast(e.message, true); }
+};
+window.cancelCO = async function (clientId, coId) {
+  const c = S.clients.find(x => x.id === clientId);
+  const co = c && (c.changeOrders || []).find(x => x.id === coId);
+  if (!confirm(`Cancel this change order${co ? ` — "${co.description}"` : ''}?\n\nIt stays on record as Cancelled, comes off the contract total and the client's portal${co && co.qbInvoiceId ? ', and its QuickBooks invoice is VOIDED so the client no longer owes it' : ''}.`)) return;
+  try {
+    const r = await api('POST', `/api/clients/${clientId}/change-orders/${coId}/cancel`);
+    await reload(); route();
+    toast('Change order cancelled' + (r.voided ? ' — QuickBooks invoice voided' : ''));
   } catch (e) { toast(e.message, true); }
 };
 window.sendCOInvoice = async function (clientId, coId) {
