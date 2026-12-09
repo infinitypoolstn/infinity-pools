@@ -1069,6 +1069,21 @@ function tContract(c) {
   const progressInvoicesHtml = qbDrawInvoices.length
     ? `<div style="margin-top:8px"><b style="font-size:13px">Progress invoices</b>${qbDrawInvoices.map(p => `<div style="font-size:13px;margin-top:3px">${esc(p.name)} <span class="muted">· ${p.drawPct}%</span> — <a href="${p.qbInvoiceUrl}" target="_blank">open ↗</a>${p.paymentReceivedAt ? ' <span style="color:var(--good,#1f8a4c)">✓ paid</span>' : ''}</div>`).join('')}</div>`
     : '<p class="muted" style="font-size:12px;margin-top:6px">No progress invoices yet — the first is created when a phase draw is requested.</p>';
+  // Once billed, the customer/Project can't simply be re-picked — this moves the
+  // estimate and existing invoices along with it.
+  const qbMoveProjectHtml = S.quickbooksConnected ? `
+    <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--blue-soft)">
+      <p style="font-size:13px;margin:0 0 6px">Bills to: <b>${c.quickbooks.qbCustomerName ? esc(c.quickbooks.qbCustomerName) : 'Customer "' + esc(c.name) + '" (no Project attached)'}</b></p>
+      <div class="row" style="align-items:center;gap:8px">
+        <select class="input grow" id="qbProjSel_${c.id}" style="max-width:220px"><option value="">— Load your Projects —</option></select>
+        <button class="btn secondary small" onclick="loadQbProjects('${c.id}')">↻ Load</button>
+      </div>
+      <div class="row" style="align-items:center;gap:8px;margin-top:6px">
+        <input class="input grow" id="qbProjRef_${c.id}" placeholder="…or paste Project name / ID" style="max-width:220px">
+        <button class="btn secondary small" onclick="moveQbProject('${c.id}')">Move to Project</button>
+      </div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Moves this job's estimate and invoices in QuickBooks to the chosen Project; future draws bill there too.</p>
+    </div>` : '';
 
   $('#tabBody').innerHTML = `
     <div class="card">
@@ -1102,7 +1117,8 @@ function tContract(c) {
         ${c.quickbooks.invoiceUrl
           ? `<p style="margin-top:10px">Master invoice: <a href="${c.quickbooks.invoiceUrl}" target="_blank">open in QuickBooks ↗</a></p>
              <p class="muted" style="font-size:12px">Legacy single invoice for the full contract; phase draws are partial payments against it.</p>
-             ${progressInvoicesHtml}`
+             ${progressInvoicesHtml}
+             ${qbMoveProjectHtml}`
           : c.quickbooks.estimateUrl
             ? `<p style="margin-top:10px">Estimate: <a href="${c.quickbooks.estimateUrl}" target="_blank">open in QuickBooks ↗</a>${c.quickbooks.qbCustomerName ? ` <span class="muted">· under Project <b>${esc(c.quickbooks.qbCustomerName)}</b></span>` : ''}</p>
                <p class="muted" style="font-size:12px">The QuickBooks record of the signed contract total. Each phase draw is billed on its own invoice naming this estimate — QuickBooks only builds true progress invoicing through its own screens, not the API.</p>
@@ -1110,7 +1126,8 @@ function tContract(c) {
                  ? `<p class="muted" style="font-size:12px">Estimate closed ${fmtDate(c.quickbooks.estimateClosedAt)} so it doesn't read as an open quote.</p>`
                  : `<div class="banner warn" style="margin-top:8px;font-size:12px">This estimate is still open in QuickBooks, so it shows the full contract as though unbilled. Closing it changes no balance — estimates are non-posting.</div>
                     <button class="btn secondary small" style="margin-top:6px" onclick="closeQbEstimate('${c.id}')">Close estimate in QuickBooks</button>`}
-               ${progressInvoicesHtml}`
+               ${progressInvoicesHtml}
+               ${qbMoveProjectHtml}`
             : S.quickbooksConnected
               ? `<div style="margin-top:10px">
                    <h3 style="margin:0 0 4px;font-size:14px">QuickBooks Project</h3>
@@ -1322,6 +1339,22 @@ window.attachQbProject = async function (id) {
     const r = await api('POST', `/api/clients/${id}/quickbooks/attach-project`, customerId ? { customerId } : { ref: paste });
     await reload(); route();
     toast(r.attached ? ('Attached to ' + r.attached.name) : 'Attached');
+  } catch (e) { toast(e.message, true); }
+};
+window.moveQbProject = async function (id) {
+  const sel = document.getElementById('qbProjSel_' + id);
+  const ref = document.getElementById('qbProjRef_' + id);
+  const customerId = (sel && sel.value) || '';
+  const paste = ((ref && ref.value) || '').trim();
+  if (!customerId && !paste) { toast('Pick a Project or paste its name/ID', true); return; }
+  const name = customerId ? sel.options[sel.selectedIndex].text : paste;
+  if (!confirm(`Move this job's QuickBooks estimate and invoices to "${name}"?\n\nFuture phase draws will bill to it too. Anything QuickBooks won't move (e.g. an invoice with a payment applied) is listed in an alert to fix by hand.`)) return;
+  try {
+    const r = await api('POST', `/api/clients/${id}/quickbooks/move-to-project`, customerId ? { customerId } : { ref: paste });
+    await reload(); route();
+    toast(r.failed && r.failed.length
+      ? `Moved ${r.moved.length}; ${r.failed.length} not moved — see alerts`
+      : `Moved to ${r.attached.name}${r.moved.length ? ' (' + r.moved.join(', ') + ')' : ''}`, !!(r.failed && r.failed.length));
   } catch (e) { toast(e.message, true); }
 };
 window.detachQbProject = async function (id) {

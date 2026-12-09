@@ -1009,6 +1009,28 @@ app.post('/api/clients/:id/quickbooks/attach-project', wrap(async (req, res) => 
   res.json({ client: c, attached: resolved });
 }));
 
+// Once a job has been billed, its customer/Project is locked above. This is the way
+// to change it anyway: attach the Project for future draws AND move the estimate and
+// existing invoices over to it in QuickBooks, so nothing is left split between the
+// two. Transactions QuickBooks won't move are reported, not fatal.
+app.post('/api/clients/:id/quickbooks/move-to-project', wrap(async (req, res) => {
+  const c = getClient(req, res); if (!c) return;
+  if (c.testMode) return res.status(400).json({ error: 'This is a test job — invoicing is disabled.' });
+  if (!quickbooks.connected()) return res.status(400).json({ error: 'QuickBooks is not connected.' });
+  const ref = String(req.body.customerId || req.body.ref || '').trim();
+  if (!ref) return res.status(400).json({ error: 'Pick a Project or paste its name/ID.' });
+  const target = await quickbooks.resolveCustomer(ref);
+  const result = await quickbooks.moveTransactionsToCustomer(c, target.id);
+  c.quickbooks.qbCustomerId = target.id;
+  c.quickbooks.qbCustomerName = target.name;
+  store.addAlert(`${c.address}: QuickBooks billing moved to Project "${target.name}"` +
+    (result.moved.length ? ` — moved: ${result.moved.join(', ')}` : '') +
+    (result.failed.length ? `. NOT moved (change these in QuickBooks): ${result.failed.map(f => f.label + ' (' + f.error + ')').join('; ')}` : ''),
+    { clientId: c.id, type: result.failed.length ? 'error' : 'info' });
+  store.save();
+  res.json({ client: c, attached: target, ...result });
+}));
+
 // Create the QuickBooks estimate for the full contract (progressive invoicing).
 // Phase draws are billed as progress invoices against it as each phase goes active.
 app.post('/api/clients/:id/quickbooks/create-estimate', wrap(async (req, res) => {
