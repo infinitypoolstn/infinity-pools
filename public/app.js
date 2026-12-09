@@ -1115,7 +1115,9 @@ function tContract(c) {
         ${c.testMode ? '<div class="banner" style="background:#fef4dc;border:1px solid #f3e3b5;color:#8a5a10">🧪 Test job — QuickBooks invoicing is disabled. You can still paste practice payment links per phase below.</div>' : `
         ${S.quickbooksConnected ? '<span class="chip active">Connected</span>' : '<p class="muted">Not connected — payment links can still be pasted per phase below. Connect in <a href="#/settings">Settings</a>.</p>'}
         ${c.quickbooks.invoiceUrl
-          ? `<p style="margin-top:10px">Master invoice: <a href="${c.quickbooks.invoiceUrl}" target="_blank">open in QuickBooks ↗</a></p>
+          ? `<p style="margin-top:10px">Master invoice: ${c.quickbooks.masterMissingAt
+               ? `<span style="color:var(--bad,#c0392b)">deleted or voided in QuickBooks</span> <span class="muted" style="font-size:12px">(found ${fmtDate(c.quickbooks.masterMissingAt)} — its pay link was removed from the portal)</span>`
+               : `<a href="${c.quickbooks.invoiceUrl}" target="_blank">open in QuickBooks ↗</a>`}</p>
              <p class="muted" style="font-size:12px">Legacy single invoice for the full contract; phase draws are partial payments against it.</p>
              ${progressInvoicesHtml}
              ${qbMoveProjectHtml}`
