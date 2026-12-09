@@ -1920,7 +1920,12 @@ function tChanges(c) {
     $('#tabBody').innerHTML = '<div class="banner info">Change Orders open once the client has signed the contract. Until then, edit Pool Specs and Finance directly.</div>';
     return;
   }
-  const total = c.changeOrders.reduce((a, co) => a + (Number(co.value) || 0), 0);
+  // Only approved change orders change the contract — the same rule as the
+  // server's changeOrderTotal (c._coTotal). Pending, declined and cancelled
+  // ones stay on the list but don't count.
+  const total = c._coTotal || 0;
+  const approvedCount = c.changeOrders.filter(co => (co.status || 'approved') === 'approved').length;
+  const pendingCount = c.changeOrders.filter(co => co.status === 'pending').length;
   const hauls = c.hauls || { triAxle: 0, gravel: 0 };
   const defaultRates = S.settings.haulRates || { triAxle: 500, gravel: 1000 };
   const triOver = Math.max(0, hauls.triAxle - 5);
@@ -1933,8 +1938,8 @@ function tChanges(c) {
     : '<span class="chip active" style="font-size:11px">Within limit</span>';
   $('#tabBody').innerHTML = `
     <div class="row" style="margin-bottom:14px">
-      <div class="metric"><div class="v">${money(total)}</div><div class="l">Total Change Orders</div></div>
-      <div class="metric"><div class="v">${c.changeOrders.length}</div><div class="l">Change Order Count</div></div>
+      <div class="metric"><div class="v">${money(total)}</div><div class="l">Approved Change Orders</div></div>
+      <div class="metric"><div class="v">${approvedCount}</div><div class="l">Approved${pendingCount ? ` · ${pendingCount} awaiting client` : ''}</div></div>
       <div class="metric"><div class="v">${money(c._quote + total)}</div><div class="l">Revised Contract Total</div></div>
       <div style="flex:1;display:flex;align-items:center;justify-content:flex-end"><button class="btn secondary" style="margin-right:8px" onclick="restoreCO('${c.id}')">↺ Re-enter a past change order</button><button class="btn" onclick="addCO('${c.id}')">＋ Add Change Order</button></div>
     </div>
