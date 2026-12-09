@@ -1062,6 +1062,14 @@ function tContract(c) {
           <p class="muted">Signing locks specs & pricing, starts the Design phase, alerts the team, ${c.testMode ? '<b>(test job — no invoice is created)</b>' : S.quickbooksConnected ? 'creates the QuickBooks invoice for the full amount,' : ''} and sends the 10% design draw request.</p>
         </div></details>`;
 
+  // Per-phase draw invoices. Shown under the estimate and under a legacy master
+  // invoice alike — legacy jobs get draw invoices too, and hiding them there made
+  // a draw look like it never reached QuickBooks.
+  const qbDrawInvoices = (c.phases || []).filter(p => p.qbInvoiceUrl);
+  const progressInvoicesHtml = qbDrawInvoices.length
+    ? `<div style="margin-top:8px"><b style="font-size:13px">Progress invoices</b>${qbDrawInvoices.map(p => `<div style="font-size:13px;margin-top:3px">${esc(p.name)} <span class="muted">· ${p.drawPct}%</span> — <a href="${p.qbInvoiceUrl}" target="_blank">open ↗</a>${p.paymentReceivedAt ? ' <span style="color:var(--good,#1f8a4c)">✓ paid</span>' : ''}</div>`).join('')}</div>`
+    : '<p class="muted" style="font-size:12px;margin-top:6px">No progress invoices yet — the first is created when a phase draw is requested.</p>';
+
   $('#tabBody').innerHTML = `
     <div class="card">
       <h2>Estimate</h2>
@@ -1093,7 +1101,8 @@ function tContract(c) {
         ${S.quickbooksConnected ? '<span class="chip active">Connected</span>' : '<p class="muted">Not connected — payment links can still be pasted per phase below. Connect in <a href="#/settings">Settings</a>.</p>'}
         ${c.quickbooks.invoiceUrl
           ? `<p style="margin-top:10px">Master invoice: <a href="${c.quickbooks.invoiceUrl}" target="_blank">open in QuickBooks ↗</a></p>
-             <p class="muted" style="font-size:12px">Legacy single invoice for the full contract; phase draws are partial payments against it.</p>`
+             <p class="muted" style="font-size:12px">Legacy single invoice for the full contract; phase draws are partial payments against it.</p>
+             ${progressInvoicesHtml}`
           : c.quickbooks.estimateUrl
             ? `<p style="margin-top:10px">Estimate: <a href="${c.quickbooks.estimateUrl}" target="_blank">open in QuickBooks ↗</a>${c.quickbooks.qbCustomerName ? ` <span class="muted">· under Project <b>${esc(c.quickbooks.qbCustomerName)}</b></span>` : ''}</p>
                <p class="muted" style="font-size:12px">The QuickBooks record of the signed contract total. Each phase draw is billed on its own invoice naming this estimate — QuickBooks only builds true progress invoicing through its own screens, not the API.</p>
@@ -1101,9 +1110,7 @@ function tContract(c) {
                  ? `<p class="muted" style="font-size:12px">Estimate closed ${fmtDate(c.quickbooks.estimateClosedAt)} so it doesn't read as an open quote.</p>`
                  : `<div class="banner warn" style="margin-top:8px;font-size:12px">This estimate is still open in QuickBooks, so it shows the full contract as though unbilled. Closing it changes no balance — estimates are non-posting.</div>
                     <button class="btn secondary small" style="margin-top:6px" onclick="closeQbEstimate('${c.id}')">Close estimate in QuickBooks</button>`}
-               ${(() => { const inv = (c.phases || []).filter(p => p.qbInvoiceUrl); return inv.length
-                 ? `<div style="margin-top:8px"><b style="font-size:13px">Progress invoices</b>${inv.map(p => `<div style="font-size:13px;margin-top:3px">${esc(p.name)} <span class="muted">· ${p.drawPct}%</span> — <a href="${p.qbInvoiceUrl}" target="_blank">open ↗</a>${p.paymentReceivedAt ? ' <span style="color:var(--good,#1f8a4c)">✓ paid</span>' : ''}</div>`).join('')}</div>`
-                 : '<p class="muted" style="font-size:12px;margin-top:6px">No progress invoices yet — the first is created when a phase draw is requested.</p>'; })()}`
+               ${progressInvoicesHtml}`
             : S.quickbooksConnected
               ? `<div style="margin-top:10px">
                    <h3 style="margin:0 0 4px;font-size:14px">QuickBooks Project</h3>
