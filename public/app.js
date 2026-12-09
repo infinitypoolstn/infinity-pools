@@ -1936,7 +1936,7 @@ function tChanges(c) {
       <div class="metric"><div class="v">${money(total)}</div><div class="l">Total Change Orders</div></div>
       <div class="metric"><div class="v">${c.changeOrders.length}</div><div class="l">Change Order Count</div></div>
       <div class="metric"><div class="v">${money(c._quote + total)}</div><div class="l">Revised Contract Total</div></div>
-      <div style="flex:1;display:flex;align-items:center;justify-content:flex-end"><button class="btn" onclick="addCO('${c.id}')">＋ Add Change Order</button></div>
+      <div style="flex:1;display:flex;align-items:center;justify-content:flex-end"><button class="btn secondary" style="margin-right:8px" onclick="restoreCO('${c.id}')">↺ Re-enter a past change order</button><button class="btn" onclick="addCO('${c.id}')">＋ Add Change Order</button></div>
     </div>
     <div class="card" style="max-width:680px;margin-bottom:14px">
       <h2>Haul Tracking</h2>
@@ -2003,6 +2003,15 @@ function tChanges(c) {
       </tr>`;
       }).join('') || '<tr><td colspan="6" class="muted">No change orders logged.</td></tr>'}
       </tbody></table>
+      ${(c.deletedChangeOrders || []).length ? `
+        <details style="margin-top:10px">
+          <summary class="muted">Recently deleted (${c.deletedChangeOrders.length})</summary>
+          ${c.deletedChangeOrders.map(co => `
+            <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:13px">
+              <span style="flex:1">${esc(co.description)} <span class="muted">· ${money(co.value)} · deleted ${fmtDate(co.deletedAt)}</span></span>
+              <button class="btn secondary small" onclick="undeleteCO('${c.id}','${co.id}')">↺ Restore</button>
+            </div>`).join('')}
+        </details>` : ''}
     </div>`;
 }
 window.addCO = function (id) {
@@ -2044,8 +2053,40 @@ window.sendCOInvoice = async function (clientId, coId) {
   } catch (e) { toast(e.message, true); }
 };
 window.delCO = async function (id, coId) {
-  if (!confirm('Delete this change order?')) return;
+  if (!confirm('Delete this change order?\n\nIt can be restored from "Recently deleted". Deleting does NOT void its QuickBooks invoice — use Cancel for that.')) return;
   await api('DELETE', `/api/clients/${id}/change-orders/${coId}`); await reload(); route();
+};
+window.undeleteCO = async function (id, coId) {
+  try { await api('POST', `/api/clients/${id}/change-orders/${coId}/undelete`); await reload(); route(); toast('Change order restored'); }
+  catch (e) { toast(e.message, true); }
+};
+// Re-enter a change order that already happened (deleted earlier, or approved
+// outside the app). No email, no new invoice — optionally link its existing one.
+window.restoreCO = function (id) {
+  modal(`<h2>Re-enter a Past Change Order</h2>
+    <p class="muted">Adds it back to the job as it was. <b>The client is not emailed</b> and no new invoice is created.</p>
+    <label class="fld">Change Requested<textarea id="rcoDesc"></textarea></label>
+    <div class="row">
+      <label class="fld grow">Status<select id="rcoStatus"><option value="approved">Approved</option><option value="pending">Awaiting client approval</option></select></label>
+      <label class="fld grow">Approved / invoiced date<input type="date" id="rcoDate"></label>
+    </div>
+    <div class="row">
+      <label class="fld grow">QuickBooks invoice # (optional)<input id="rcoInv" placeholder="e.g. 1037"></label>
+      <label class="fld grow">Amount ($)<input type="number" step="0.01" id="rcoVal" placeholder="from the invoice if linked"></label>
+    </div>
+    <p class="muted" style="font-size:12px">With an invoice # the amount and paid status come from QuickBooks, and the payment check keeps it current.</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn secondary" onclick="closeModal()">Cancel</button>
+    <button class="btn" onclick="restoreCO2('${id}')">Re-enter Change Order</button></div>`);
+};
+window.restoreCO2 = async function (id) {
+  try {
+    await api('POST', `/api/clients/${id}/change-orders/restore`, {
+      description: $('#rcoDesc').value, status: $('#rcoStatus').value, approvedAt: $('#rcoDate').value,
+      qbInvoice: $('#rcoInv').value, value: $('#rcoVal').value,
+    });
+    await reload(); closeModal(); route();
+    toast('Change order re-entered — client not emailed');
+  } catch (e) { toast(e.message, true); }
 };
 
 /* ---------- Costs tab (internal) ---------- */

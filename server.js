@@ -1216,12 +1216,69 @@ app.post('/api/clients/:id/change-orders/:coId/cancel', wrap(async (req, res) =>
   res.json({ client: c, voided });
 }));
 
+// Delete moves the change order to the job's recently-deleted list rather than
+// erasing it, so a mistaken delete can be restored as it was. (It never touched
+// QuickBooks — use Cancel to void an invoice.)
 app.delete('/api/clients/:id/change-orders/:coId', (req, res) => {
   const c = getClient(req, res); if (!c) return;
-  c.changeOrders = c.changeOrders.filter(co => co.id !== req.params.coId);
+  const co = c.changeOrders.find(co => co.id === req.params.coId);
+  if (co) {
+    c.changeOrders = c.changeOrders.filter(x => x !== co);
+    c.deletedChangeOrders = [{ ...co, deletedAt: new Date().toISOString() }, ...(c.deletedChangeOrders || [])].slice(0, 50);
+    store.addAlert(`${c.address}: change order "${co.description}" deleted — restorable from Recently deleted.`, { clientId: c.id, type: 'change' });
+  }
   store.save();
   res.json(c);
 });
+
+app.post('/api/clients/:id/change-orders/:coId/undelete', (req, res) => {
+  const c = getClient(req, res); if (!c) return;
+  const co = (c.deletedChangeOrders || []).find(x => x.id === req.params.coId);
+  if (!co) return res.status(404).json({ error: 'Not in recently deleted' });
+  c.deletedChangeOrders = c.deletedChangeOrders.filter(x => x !== co);
+  const { deletedAt, ...restored } = co;
+  c.changeOrders.push(restored);
+  store.addAlert(`${c.address}: change order "${co.description}" restored.`, { clientId: c.id, type: 'change' });
+  store.save();
+  res.json(c);
+});
+
+// Re-enter a change order that already happened — one deleted before deletes were
+// recoverable, or approved outside the app. Nothing is emailed and no invoice is
+// created: an existing QuickBooks invoice can be linked by number instead, which
+// fills in the amount and its paid status.
+app.post('/api/clients/:id/change-orders/restore', wrap(async (req, res) => {
+  const c = getClient(req, res); if (!c) return;
+  const b = req.body || {};
+  const description = String(b.description || '').trim();
+  if (!description) return res.status(400).json({ error: 'Enter what the change order was for.' });
+  const status = b.status === 'pending' ? 'pending' : 'approved';
+  const approvedAt = status === 'approved' ? (dateOnlyToIso(b.approvedAt) || new Date().toISOString()) : null;
+  const co = {
+    id: store.id(), description, value: Number(b.value) || 0,
+    createdAt: dateOnlyToIso(b.createdAt) || approvedAt || new Date().toISOString(),
+    status, approvedAt, declinedAt: null, paymentRequestedAt: null,
+    qbInvoiceId: null, qbInvoiceUrl: null, qbPayLink: null,
+  };
+  const invRef = String(b.qbInvoice || '').trim();
+  if (invRef) {
+    if (!quickbooks.connected()) return res.status(400).json({ error: 'QuickBooks is not connected, so the invoice can\'t be linked. Reconnect it, or leave the invoice # blank.' });
+    const inv = await quickbooks.findInvoice(invRef);
+    const total = Number(inv.TotalAmt) || 0, balance = Number(inv.Balance) || 0;
+    co.qbInvoiceId = inv.Id;
+    co.qbInvoiceUrl = `https://app.qbo.intuit.com/app/invoice?txnId=${inv.Id}`;
+    co.qbPayLink = await quickbooks.getInvoiceShareLink(inv.Id);
+    if (!co.value) co.value = total; // amount comes from the invoice when not typed
+    co.paymentRequestedAt = inv.TxnDate ? dateOnlyToIso(inv.TxnDate) : approvedAt;
+    co.qbBalance = balance;
+    if (total > 0 && balance <= 0.004) { co.paymentReceivedAt = (inv.MetaData && inv.MetaData.LastUpdatedTime) ? new Date(inv.MetaData.LastUpdatedTime).toISOString() : new Date().toISOString(); co.paymentMethod = 'QuickBooks'; }
+  }
+  if (!co.value) return res.status(400).json({ error: 'Enter the amount, or link its QuickBooks invoice to fill it in.' });
+  c.changeOrders.push(co);
+  store.addAlert(`${c.address}: change order "${description}" (${alerts.fmtMoney(co.value)}) re-entered as ${status}${co.qbInvoiceId ? ', linked to its QuickBooks invoice' : ''} — client not emailed.`, { clientId: c.id, type: 'change' });
+  store.save();
+  res.json({ client: c, changeOrder: co });
+}));
 
 // Project selections (plaster color, waterline tile, coping)
 app.put('/api/clients/:id/selections', (req, res) => {
