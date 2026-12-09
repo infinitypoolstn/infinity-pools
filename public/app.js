@@ -1809,7 +1809,7 @@ function repairInvoiceHTML(c) {
   const budget = Number(r.budget) || 0;
   if (qb.invoiceId) {
     return `<h2 style="margin:0 0 8px">Client Invoice</h2>
-      <p style="margin:0 0 8px"><span class="chip active">Invoice created</span>${qb.sentAt ? ` · sent ${fmtDate(qb.sentAt)}` : ''}</p>
+      <p style="margin:0 0 8px"><span class="chip active">Invoice created</span>${qb.sentAt ? ` · sent ${fmtDate(qb.sentAt)}` : ''}${qb.paidAt ? ` · <b style="color:var(--good,#1f8a4c)">✓ paid ${fmtDate(qb.paidAt)}</b>` : ''}</p>
       <p style="margin:0 0 8px;font-size:20px;font-weight:800;color:var(--blue-dark)">${money(budget)}</p>
       ${qb.payLink ? `<a class="btn small" href="${esc(qb.payLink)}" target="_blank">Open Pay Link ↗</a> ` : ''}
       ${qb.invoiceUrl ? `<a class="btn small secondary" href="${esc(qb.invoiceUrl)}" target="_blank">View in QuickBooks ↗</a>` : ''}
@@ -1980,7 +1980,7 @@ function tChanges(c) {
             : `<span class="chip active">✓ Approved</span>${co.approvedAt ? `<div class="muted">${fmtDate(co.approvedAt)}</div>` : ''}`;
         const invCell = co.qbInvoiceId
           ? `<a class="btn small secondary" href="${esc(co.qbInvoiceUrl)}" target="_blank">📄 View</a>
-             ${c.email ? `<button class="btn small" onclick="sendCOInvoice('${c.id}','${co.id}')">📧 Resend</button>` : ''}`
+             ${co.paymentReceivedAt ? `<span style="color:var(--good,#1f8a4c);font-size:12px">✓ paid ${fmtDate(co.paymentReceivedAt)}</span>` : c.email ? `<button class="btn small" onclick="sendCOInvoice('${c.id}','${co.id}')">📧 Resend</button>` : ''}`
           : status === 'approved'
             ? (c.testMode ? '<span class="muted">test job — no invoice</span>' : co.value <= 0 ? '<span class="muted">credit — no invoice</span>' : S.quickbooksConnected ? '<span class="muted">not created — check QB</span>' : '<span class="muted">paste a link per phase</span>')
             : '<span class="muted">—</span>';

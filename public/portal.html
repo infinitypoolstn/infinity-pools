@@ -134,6 +134,11 @@
   .btn-approve:hover { filter:brightness(1.05); }
   .btn-decline { background:#fff; color:var(--mid); border:1.5px solid var(--soft); padding:11px 20px; border-radius:10px; font-weight:600; cursor:pointer; font-size:14px; font-family:inherit; }
   .co .status-ok { color:var(--green); font-weight:700; }
+  .inv { display:flex; align-items:center; gap:12px; flex-wrap:wrap; border-top:1px solid var(--soft); padding:10px 0; }
+  .inv-main { flex:1; min-width:170px; }
+  .inv-lbl { font-weight:600; }
+  .inv-amt { font-weight:800; color:var(--blue-dark); font-size:16px; white-space:nowrap; }
+  .inv .paid { font-size:14px; }
 
   /* finish picker */
   .brand-group { margin-top:14px; }
@@ -643,6 +648,43 @@ function renderPortal(d) {
       }).join('')}
     </div>` : '';
 
+  // Every invoice the client has been sent: what's still due (with its pay button)
+  // up top, then the paid ones tucked away. Paid status comes from QuickBooks.
+  const invoices = d.invoices || [];
+  const dueInv = invoices.filter(i => !i.paidAt);
+  const paidInv = invoices.filter(i => i.paidAt);
+  const totalDue = dueInv.reduce((s, i) => s + (Number(i.balance) || 0), 0);
+  const invoicesHtml = invoices.length ? `
+    <div class="card" id="invoicesCard">
+      <h2>💳 Your Invoices</h2>
+      ${dueInv.length
+        ? `<p style="margin:-4px 0 10px">Total due: <b style="font-size:18px;color:var(--blue)">${money(totalDue)}</b></p>
+           ${dueInv.map(i => `
+            <div class="inv">
+              <div class="inv-main">
+                <div class="inv-lbl">${esc(i.label)}</div>
+                <div class="muted">${i.issuedAt ? 'Invoiced ' + fmtDate(i.issuedAt) : ''}${i.balance < i.amount ? `${i.issuedAt ? ' · ' : ''}${money(i.amount - i.balance)} of ${money(i.amount)} paid` : ''}</div>
+              </div>
+              <div class="inv-amt">${money(i.balance)}</div>
+              ${i.paymentLink
+                ? `<a class="paybtn" style="padding:8px 18px;font-size:13px" href="${esc(i.paymentLink)}" target="_blank" rel="noopener">Pay →</a>`
+                : '<span class="muted" style="font-size:12px">Payment link on its way by email</span>'}
+            </div>`).join('')}
+           ${d.feeNotes && d.feeNotes.length ? `<p class="muted" style="margin:8px 0 0">${d.feeNotes.map(esc).join(' · ')} · no fee for checks</p>` : ''}
+           <p class="muted" style="margin:8px 0 0">🔒 Payments are processed by Intuit QuickBooks on their secure site. Paid invoices are marked here automatically, usually within a few minutes.</p>`
+        : '<div class="banner-ok">✓ You\'re all paid up — thank you!</div>'}
+      ${paidInv.length ? `
+        <details class="files" style="margin-top:10px">
+          <summary>Paid (${paidInv.length})</summary>
+          ${paidInv.map(i => `
+            <div class="inv">
+              <div class="inv-main"><div class="inv-lbl">${esc(i.label)}</div><div class="muted">Paid ${fmtDate(i.paidAt)}</div></div>
+              <div class="inv-amt">${money(i.amount)}</div>
+              <span class="paid">✓ Paid</span>
+            </div>`).join('')}
+        </details>` : ''}
+    </div>` : '';
+
   const modPhaseItem = (m, emoji, label, summary) => (m && m.included) ? `
     <div class="phase-item ${modStepCls(m.status)}">
       <div class="ico">${m.status === 'complete' ? '✅' : emoji}</div>
@@ -724,6 +766,7 @@ function renderPortal(d) {
         ${finishSection(d)}
       </div>
       <div class="col">
+        ${invoicesHtml}
         ${contractHtml}
         ${changeOrdersHtml}
         ${phasesHtml}

@@ -17,6 +17,7 @@ const plansPdf = require('./lib/plans-pdf');
 const specIntakePdf = require('./lib/spec-intake-pdf');
 const specIntakeParse = require('./lib/spec-intake-parse');
 const quickbooks = require('./lib/quickbooks');
+const paymentSync = require('./lib/payment-sync');
 const docuseal = require('./lib/docuseal');
 const { extractInvoiceTotal } = require('./lib/invoice-amount');
 
@@ -186,6 +187,46 @@ function recordSpecChange(c, newSpecs) {
   if (c.specHistory.length > 200) c.specHistory.length = 200;
 }
 
+// Everything the client has been billed for, for the portal's Invoices card: phase
+// draws once requested, approved change-order charges, and a client-paid repair
+// invoice. `balance` is what QuickBooks last reported still owed (payment sync),
+// falling back to the full amount; paid ones carry paidAt.
+function portalInvoices(c) {
+  const out = [];
+  const owed = (holder, amount) => (typeof holder.qbBalance === 'number' ? holder.qbBalance : amount);
+  for (const p of c.phases || []) {
+    if (!(p.drawPct > 0) || !(p.paymentRequestedAt || p.qbInvoiceId || p.paymentReceivedAt)) continue;
+    const amount = store.phaseAmount(c, p);
+    out.push({
+      id: 'phase-' + p.key, label: `${p.name} — ${p.drawPct}% draw`, amount,
+      balance: p.paymentReceivedAt ? 0 : owed(p, amount),
+      issuedAt: p.paymentRequestedAt || p.startedAt || null, paidAt: p.paymentReceivedAt || null,
+      paymentLink: p.paymentLink || p.payLink || (c.quickbooks && c.quickbooks.payLink) || '',
+    });
+  }
+  for (const co of c.changeOrders || []) {
+    if (co.status !== 'approved' || !(co.value > 0)) continue;
+    out.push({
+      id: 'co-' + co.id, label: `Change order — ${co.description}`, amount: co.value,
+      balance: co.paymentReceivedAt ? 0 : owed(co, co.value),
+      issuedAt: co.approvedAt || co.createdAt || null, paidAt: co.paymentReceivedAt || null,
+      paymentLink: co.qbPayLink || '',
+    });
+  }
+  const r = c.repair;
+  if (c.projectType === 'repair' && r && r.responsible === 'client' && ((r.qb && r.qb.invoiceId) || r.paymentLink)) {
+    const amount = Number(r.budget) || 0;
+    const qb = r.qb || {};
+    out.push({
+      id: 'repair', label: 'Repair', amount,
+      balance: qb.paidAt ? 0 : owed(qb, amount),
+      issuedAt: qb.sentAt || null, paidAt: qb.paidAt || null,
+      paymentLink: qb.payLink || r.paymentLink || '',
+    });
+  }
+  return out;
+}
+
 function publicClientView(c, { readOnly = false } = {}) {
   const quote = store.quoteTotal(c);
   // The client portal hides operational details the homeowner doesn't need:
@@ -236,6 +277,7 @@ function publicClientView(c, { readOnly = false } = {}) {
       status: co.status || 'pending', createdAt: co.createdAt, approvedAt: co.approvedAt || null,
       paymentLink: co.qbPayLink || null, paymentReceivedAt: co.paymentReceivedAt || null,
     })),
+    invoices: portalInvoices(c),
     // Pool Renderings show on the portal at any time (design images to share with
     // the client). Other shared files appear only after they've accepted (signed).
     ...(() => {
@@ -1569,12 +1611,15 @@ function recordPortalVisit(c, req) {
   store.save();
 }
 
-app.get('/api/portal/:token', (req, res) => {
+app.get('/api/portal/:token', wrap(async (req, res) => {
   const c = portalClient(req, res); if (!c) return;
   // Only count real client visits (verified logins) — not shared view-link opens.
   if (!req.portalReadOnly) recordPortalVisit(c, req);
+  // Pick up a payment made since the last scheduled sync, so a client who just paid
+  // sees it marked paid. Throttled and time-boxed — never blocks the page for long.
+  await paymentSync.syncClientThrottled(c);
   res.json(publicClientView(c, { readOnly: req.portalReadOnly }));
-});
+}));
 
 // Refuse binding actions on a read-only session (view link or a non-signer
 // additional contact). Both authorized signers pass.
@@ -1711,8 +1756,12 @@ cron.schedule('0 7 * * *', () => {
   alerts.dailyDigest().catch(console.error);
   alerts.sendScheduleReminders().catch(console.error);
 }, { timezone: 'America/Chicago' });
+// Every 15 minutes — mark invoices paid once QuickBooks shows a zero balance.
+const runPaymentSync = () => paymentSync.syncPayments(store.data.clients).catch(e => console.error('payment sync:', e.message));
+cron.schedule('*/15 * * * *', runPaymentSync, { timezone: 'America/Chicago' });
 
 app.listen(PORT, () => {
   console.log(`\n  Infinity Pools is running →  http://localhost:${PORT}\n`);
   pebble.cacheSwatches().catch(e => console.error('swatch cache:', e.message));
+  runPaymentSync();
 });
