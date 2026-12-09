@@ -1174,7 +1174,12 @@ function tContract(c) {
           <td>${p.status === 'complete' ? '✅ ' + fmtDate(p.completedAt) : p.status === 'active' ? '<span class="chip active">In Progress</span>' : '<span class="chip lost">Pending</span>'}</td>
           <td>${p.drawPct === 0 ? '—' : p.paymentReceivedAt ? '💰 Paid ' + fmtDate(p.paymentReceivedAt) + ' (' + (p.paymentMethod || '') + ')'
             : p.paymentRequestedAt ? `<span class="chip prospect">Requested ${fmtDate(p.paymentRequestedAt)}</span><br><button class="btn small green" style="margin-top:4px" onclick="payReceived('${c.id}','${p.key}')">Mark received</button>`
-            : `<button class="btn small secondary" onclick="requestPay('${c.id}','${p.key}')">Send payment request</button> <button class="btn small secondary" onclick="payReceived('${c.id}','${p.key}')">Mark received</button>`}</td>
+            : `<button class="btn small secondary" onclick="requestPay('${c.id}','${p.key}')">Send payment request</button> <button class="btn small secondary" onclick="payReceived('${c.id}','${p.key}')">Mark received</button>`}
+            ${p.drawPct > 0 && !p.paymentReceivedAt && !c.testMode
+              ? (p.qbInvoiceUrl
+                  ? `<div style="margin-top:4px"><a href="${esc(p.qbInvoiceUrl)}" target="_blank" style="font-size:12px">📄 QB invoice ↗</a></div>`
+                  : (p.paymentRequestedAt && S.quickbooksConnected ? `<div style="margin-top:4px"><button class="btn small secondary" onclick="phaseQbInvoice('${c.id}','${p.key}')">＋ QuickBooks invoice</button></div>` : ''))
+              : ''}</td>
           <td class="right">${p.status === 'active' ? `<button class="btn small green" onclick="completePhase('${c.id}','${p.key}')">✓ Complete Phase</button>` : ''}</td>
         </tr>`;
       }).join('')}
@@ -1428,6 +1433,29 @@ window.requestPay2 = async function (id, key) {
     const r = await api('POST', `/api/clients/${id}/phases/${key}/request-payment`, { paymentLink: $('#payLink').value });
     await reload(); closeModal(); route();
     toast(r.email && r.email.status === 'sent' ? 'Payment request sent' : 'Logged (Gmail not configured)');
+  } catch (e) { toast(e.message, true); }
+};
+// Give a requested-but-uninvoiced draw its QuickBooks invoice (none was created, or
+// it was deleted in QuickBooks): link one that exists, or create one. No email
+// unless ticked.
+window.phaseQbInvoice = function (id, key) {
+  const c = client(id);
+  const p = c.phases.find(p => p.key === key);
+  const billsTo = c.quickbooks.qbCustomerName || `customer "${c.name}"`;
+  modal(`<h2>QuickBooks invoice — ${esc(p.name)} draw</h2>
+    <p>${p.drawPct}% draw · <b>${money(c._quote * p.drawPct / 100)}</b> · bills to <b>${esc(billsTo)}</b>${c.quickbooks.qbCustomerName ? '' : ' <span class="muted">(no Project attached — attach one on the Contract tab first if it belongs under a Project)</span>'}</p>
+    <div class="banner info" style="font-size:13px">Was it already paid? Use <b>Mark received</b> instead — don't bill it again.</div>
+    <label class="fld">Already re-created it in QuickBooks? Invoice #<input id="pqInv" placeholder="leave blank to create a new invoice"></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="pqEmail"> Email the client a payment request with the new pay link</label>
+    <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn secondary" onclick="closeModal()">Cancel</button>
+    <button class="btn" onclick="phaseQbInvoice2('${id}','${key}')">Save</button></div>`);
+};
+window.phaseQbInvoice2 = async function (id, key) {
+  const invoice = $('#pqInv').value.trim(), email = $('#pqEmail').checked;
+  try {
+    await api('POST', `/api/clients/${id}/phases/${key}/qb-invoice`, { invoice, email });
+    await reload(); closeModal(); route();
+    toast((invoice ? 'Invoice linked' : 'QuickBooks invoice created') + (email ? ' — client emailed' : ''));
   } catch (e) { toast(e.message, true); }
 };
 window.setPhaseDue = async function (id, key, val) {

@@ -595,6 +595,41 @@ app.post('/api/clients/:id/phases/:key/request-payment', wrap(async (req, res) =
   res.json({ client: c, email: rec });
 }));
 
+// Give an unpaid draw its QuickBooks invoice when it has none (never created, or the
+// one it had was deleted/voided in QuickBooks): link an invoice that already exists
+// by number, or create a new one for the draw amount. Emailing the client is opt-in.
+app.post('/api/clients/:id/phases/:key/qb-invoice', wrap(async (req, res) => {
+  const c = getClient(req, res); if (!c) return;
+  const p = c.phases.find(p => p.key === req.params.key);
+  if (!p) return res.status(404).json({ error: 'Phase not found' });
+  if (c.testMode) return res.status(400).json({ error: 'This is a test job — invoicing is disabled.' });
+  if (!quickbooks.connected()) return res.status(400).json({ error: 'QuickBooks is not connected.' });
+  if (p.paymentReceivedAt) return res.status(400).json({ error: 'This draw is already marked paid.' });
+  if (p.qbInvoiceId) return res.status(400).json({ error: 'This draw already has a QuickBooks invoice.' });
+  const amount = store.phaseAmount(c, p);
+  if (!(amount > 0)) return res.status(400).json({ error: 'This phase has no draw amount.' });
+  const ref = String(req.body.invoice || '').trim();
+  let how;
+  if (ref) {
+    const inv = await quickbooks.findInvoice(ref);
+    if (!(Number(inv.TotalAmt) > 0)) return res.status(400).json({ error: `QuickBooks invoice #${inv.DocNumber || inv.Id} is voided ($0) — pick another or create a new one.` });
+    p.qbInvoiceId = inv.Id;
+    p.qbInvoiceUrl = `https://app.qbo.intuit.com/app/invoice?txnId=${inv.Id}`;
+    p.paymentLink = await quickbooks.getInvoiceShareLink(inv.Id);
+    how = `linked to QuickBooks invoice #${inv.DocNumber || inv.Id}`;
+  } else {
+    const inv = await quickbooks.createProgressInvoice(c, p, amount);
+    how = `new QuickBooks invoice #${inv.DocNumber || inv.Id} created`;
+  }
+  if (!p.paymentRequestedAt) p.paymentRequestedAt = new Date().toISOString();
+  store.addAlert(`${c.address}: ${p.name} draw (${alerts.fmtMoney(amount)}) — ${how}${req.body.email ? '; payment request emailed to the client' : ' (client not emailed)'}.`, { clientId: c.id, type: 'info' });
+  store.save();
+  if (req.body.email && c.email) await alerts.sendPaymentRequest(c, p); // reuses the invoice just set
+  // A linked invoice may already be paid — let the sync pick that up now.
+  await paymentSync.syncPayments([c]).catch(() => {});
+  res.json({ client: c });
+}));
+
 // ---------------------------------------------------------------------------
 // Optional project modules (Site Excavation / Landscaping) — lightweight stage
 // tracking. Starting a stage spawns its master task list; no payment draws.
